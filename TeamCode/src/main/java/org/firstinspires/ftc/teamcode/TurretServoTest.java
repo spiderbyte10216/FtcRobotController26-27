@@ -22,7 +22,7 @@ public class TurretServoTest extends LinearOpMode {
                 DcMotorEx.class, "turretEncoder");
 
         servo1.setDirection(CRServo.Direction.FORWARD);
-        servo2.setDirection(CRServo.Direction.REVERSE);
+        servo2.setDirection(CRServo.Direction.FORWARD);
 
         servo1.setPower(0);
         servo2.setPower(0);

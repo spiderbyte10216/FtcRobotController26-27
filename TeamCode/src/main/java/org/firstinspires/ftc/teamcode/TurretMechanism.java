@@ -15,10 +15,10 @@ public class TurretMechanism {
 
     // -------- PD CONTROLLER --------
 
-    private double kP = 0.01;
+    private double kP = 0.03;
     private double kD = 0.0;
 
-    private static final double MAX_POWER = 0.15;
+    private static final double MAX_POWER = 0.5;
     private static final double TOLERANCE = 1.0;
 
     private double lastError = 0;
@@ -65,7 +65,7 @@ public class TurretMechanism {
                 CRServo.class, "turretServo2");
 
         servo1.setDirection(CRServo.Direction.FORWARD);
-        servo2.setDirection(CRServo.Direction.REVERSE);
+        servo2.setDirection(CRServo.Direction.FORWARD);
 
         encoder = hwMap.get(
                 DcMotorEx.class, "turretEncoder");

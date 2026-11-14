@@ -11,6 +11,8 @@ import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
+import java.util.List;
+
 @TeleOp(name = "Turret Continuous Auto Align")
 public class TurretAutoAlignOpMode extends OpMode {
 
@@ -47,7 +49,7 @@ public class TurretAutoAlignOpMode extends OpMode {
             0.1, 0.01, 0.001, 0.0001, 0.00001
     };
 
-    private int stepIndex = 3;
+    private int stepIndex = 2;
 
     private boolean lastA, lastB, lastX;
     private boolean lastLeft, lastRight;
@@ -158,6 +160,7 @@ public class TurretAutoAlignOpMode extends OpMode {
 
                 int detectedID = tag.getFiducialId();
 
+
                 for (int i = 0; i < 4; i++) {
 
                     if (detectedID
@@ -166,6 +169,7 @@ public class TurretAutoAlignOpMode extends OpMode {
 
                         Pose3D pose =
                                 tag.getTargetPoseCameraSpace();
+
 
                         if (pose == null
                                 || pose.getPosition() == null) {
@@ -195,8 +199,8 @@ public class TurretAutoAlignOpMode extends OpMode {
                         found[i] = true;
                         visibleTags++;
 
-                        found[i] = true;
-                        visibleTags++;
+                        //found[i] = true;
+                        //visibleTags++;
                     }
                 }
             }
@@ -218,7 +222,7 @@ public class TurretAutoAlignOpMode extends OpMode {
             centerZ = sumZ / 4.0;
 
             // Horizontal aiming error in degrees
-            targetError = Math.toDegrees(
+            targetError = -Math.toDegrees(
                     Math.atan2(centerX, centerZ));
         }
 
