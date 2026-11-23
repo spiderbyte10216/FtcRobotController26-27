@@ -84,7 +84,7 @@ public class TurretAutoAlignOpMode extends OpMode {
 
         boolean a = gamepad1.a;
         boolean b = gamepad1.b;
-        boolean x = gamepad1.x;
+        boolean x = gamepad2.x; //change to gamepad 1
 
         boolean left = gamepad1.dpad_left;
         boolean right = gamepad1.dpad_right;
