@@ -1,10 +1,10 @@
-
 package org.firstinspires.ftc.teamcode;
 
 import static java.lang.Math.abs;
 import static java.lang.Math.max;
 
 import com.acmerobotics.dashboard.FtcDashboard;
+import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
@@ -14,6 +14,7 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 
 import com.qualcomm.hardware.limelightvision.Limelight3A;
 import com.qualcomm.hardware.limelightvision.LLResult;
@@ -22,6 +23,7 @@ import com.qualcomm.hardware.limelightvision.LLResultTypes;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 
+@Config
 @TeleOp(name = "Main TeleOp", group = "Mecanum")
 public class MainTeleOp extends OpMode {
 
@@ -41,7 +43,18 @@ public class MainTeleOp extends OpMode {
     private Servo servo1;
 
     // Target speed in encoder ticks per second
-    private static final double TARGET_VELOCITY = 1250.0;
+    public static double TARGET_VELOCITY = 1250.0;
+
+    // Flywheel velocity PIDF - editable live in FTC Dashboard
+    public static double FLYWHEEL_P = 15.0;
+    public static double FLYWHEEL_I = 0.0;
+    public static double FLYWHEEL_D = 2.5;
+    public static double FLYWHEEL_F = 13.5;
+
+    private double appliedP = Double.NaN;
+    private double appliedI = Double.NaN;
+    private double appliedD = Double.NaN;
+    private double appliedF = Double.NaN;
 
     // -------- TURRET HARDWARE --------
 
@@ -162,6 +175,7 @@ public class MainTeleOp extends OpMode {
         flywheel.setMode(
                 DcMotor.RunMode.RUN_USING_ENCODER);
 
+        applyFlywheelPIDF();
         flywheel.setVelocity(0);
         intake.setPower(0);
     }
@@ -244,7 +258,22 @@ public class MainTeleOp extends OpMode {
     // FLYWHEEL AND INTAKE - GAMEPAD 1
     // ==========================================
 
+    private void applyFlywheelPIDF() {
+        // Reapply only when dashboard tuning values change.
+        if (FLYWHEEL_P != appliedP || FLYWHEEL_I != appliedI
+                || FLYWHEEL_D != appliedD || FLYWHEEL_F != appliedF) {
+            flywheel.setPIDFCoefficients(
+                    DcMotor.RunMode.RUN_USING_ENCODER,
+                    new PIDFCoefficients(FLYWHEEL_P, FLYWHEEL_I, FLYWHEEL_D, FLYWHEEL_F));
+            appliedP = FLYWHEEL_P;
+            appliedI = FLYWHEEL_I;
+            appliedD = FLYWHEEL_D;
+            appliedF = FLYWHEEL_F;
+        }
+    }
+
     private void updateFlywheelAndIntake() {
+        applyFlywheelPIDF();
         // Hold A to run flywheel
         if (gamepad1.a) {
 
@@ -274,7 +303,7 @@ public class MainTeleOp extends OpMode {
 
         if (gamepad1.dpad_right) {
 
-            servo1.setPosition(0.25); //blocking
+            servo1.setPosition(0.3); //pollen
         }
 
         if (gamepad1.dpad_left) {
@@ -291,6 +320,9 @@ public class MainTeleOp extends OpMode {
 
             intake.setPower(0);
         }
+
+        telemetry.addData("Flywheel PIDF", "P=%.3f I=%.3f D=%.3f F=%.3f",
+                FLYWHEEL_P, FLYWHEEL_I, FLYWHEEL_D, FLYWHEEL_F);
 
         // Flywheel and intake telemetry
         telemetry.addLine("------ FLYWHEEL & INTAKE ------");
