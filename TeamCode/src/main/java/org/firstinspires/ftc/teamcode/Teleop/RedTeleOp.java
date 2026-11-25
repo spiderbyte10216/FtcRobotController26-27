@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode;
+package org.firstinspires.ftc.teamcode.Teleop;
 
 import static java.lang.Math.abs;
 import static java.lang.Math.max;
@@ -22,10 +22,11 @@ import com.qualcomm.hardware.limelightvision.LLResultTypes;
 
 import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.teamcode.Turret.TurretMechanism;
 
 @Config
-@TeleOp(name = "Main TeleOp", group = "Mecanum")
-public class MainTeleOp extends OpMode {
+@TeleOp(name = "Red TeleOp", group = "Mecanum")
+public class RedTeleOp extends OpMode {
 
     // -------- DRIVETRAIN HARDWARE --------
 
@@ -66,21 +67,13 @@ public class MainTeleOp extends OpMode {
 
     // -------- HIVE SIDES --------
 
-    private final String[] hiveNames = {
-            "Red Scoring",
-            "Red Audience",
-            "Blue Audience",
-            "Blue Scoring"
-    };
-
+    private final String[] hiveNames = {"Red Scoring", "Red Audience"};
     private final int[][] hiveTags = {
             {30, 31, 32, 33},
-            {34, 35, 36, 37},
-            {38, 39, 40, 41},
-            {42, 43, 44, 45}
+            {34, 35, 36, 37}
     };
 
-    private int selectedHive = 0;
+    private int previousTarget = -1;
 
     // -------- PD TUNING --------
 
@@ -90,7 +83,7 @@ public class MainTeleOp extends OpMode {
 
     private int stepIndex = 2;
 
-    private boolean lastA, lastB, lastX;
+    private boolean lastB, lastX;
     private boolean lastLeft, lastRight;
     private boolean lastUp, lastDown;
 
@@ -287,12 +280,12 @@ public class MainTeleOp extends OpMode {
         // Servo controls
         if (gamepad1.x) {
 
-            servo.setPosition(0.9);
+            servo.setPosition(0.9); //nectar
         }
 
         if (gamepad1.b) {
 
-            servo.setPosition(0.3);
+            servo.setPosition(0.45); //pollen
         }
 
         // Servo 1 controls
@@ -358,7 +351,6 @@ public class MainTeleOp extends OpMode {
 
     private void updateTurretControls() {
 
-        boolean a = gamepad2.a;
         boolean b = gamepad2.b;
         boolean x = gamepad2.x;
 
@@ -367,18 +359,8 @@ public class MainTeleOp extends OpMode {
         boolean up = gamepad2.dpad_up;
         boolean down = gamepad2.dpad_down;
 
-        // A: Change hive side
-        if (a && !lastA) {
-
-            selectedHive =
-                    (selectedHive + 1) % hiveTags.length;
-
-            turret.setArmed(false);
-        }
-
         // X: Toggle tracking
-        if (x && !lastX && !(a && !lastA)) {
-
+        if (x && !lastX) {
             turret.setArmed(!turret.isArmed());
         }
 
@@ -414,7 +396,6 @@ public class MainTeleOp extends OpMode {
         }
 
         // Store previous button states
-        lastA = a;
         lastB = b;
         lastX = x;
 
@@ -438,84 +419,70 @@ public class MainTeleOp extends OpMode {
                 && result.getStaleness()
                 <= MAX_STALENESS_MS;
 
-        double sumX = 0;
-        double sumY = 0;
-        double sumZ = 0;
-
-        int visibleTags = 0;
-
-        boolean[] found = new boolean[4];
-
-        // -------- LIMELIGHT 3D DETECTION --------
+        double[] sumX = new double[2];
+        double[] sumY = new double[2];
+        double[] sumZ = new double[2];
+        int[] visibleTags = new int[2];
+        boolean[][] found = new boolean[2][4];
 
         if (fresh) {
-
-            for (LLResultTypes.FiducialResult tag :
-                    result.getFiducialResults()) {
-
+            for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
                 int detectedID = tag.getFiducialId();
-
-                for (int i = 0; i < 4; i++) {
-
-                    if (detectedID
-                            == hiveTags[selectedHive][i]
-                            && !found[i]) {
-
-                        Pose3D pose =
-                                tag.getTargetPoseCameraSpace();
-
-                        if (pose == null
-                                || pose.getPosition() == null) {
-
+                for (int h = 0; h < hiveTags.length; h++) {
+                    for (int i = 0; i < 4; i++) {
+                        if (detectedID != hiveTags[h][i] || found[h][i]) {
                             continue;
                         }
-
-                        double tagX = pose.getPosition()
-                                .toUnit(DistanceUnit.METER).x;
-
-                        double tagY = pose.getPosition()
-                                .toUnit(DistanceUnit.METER).y;
-
-                        double tagZ = pose.getPosition()
-                                .toUnit(DistanceUnit.METER).z;
-
-                        if (!Double.isFinite(tagX)
-                                || !Double.isFinite(tagY)
-                                || !Double.isFinite(tagZ)
-                                || tagZ <= 0) {
-
+                        Pose3D pose = tag.getTargetPoseCameraSpace();
+                        if (pose == null || pose.getPosition() == null) {
                             continue;
                         }
-
-                        sumX += tagX;
-                        sumY += tagY;
-                        sumZ += tagZ;
-
-                        found[i] = true;
-                        visibleTags++;
+                        double x = pose.getPosition().toUnit(DistanceUnit.METER).x;
+                        double y = pose.getPosition().toUnit(DistanceUnit.METER).y;
+                        double z = pose.getPosition().toUnit(DistanceUnit.METER).z;
+                        if (!Double.isFinite(x) || !Double.isFinite(y)
+                                || !Double.isFinite(z) || z <= 0) {
+                            continue;
+                        }
+                        sumX[h] += x;
+                        sumY[h] += y;
+                        sumZ[h] += z;
+                        found[h][i] = true;
+                        visibleTags[h]++;
                     }
                 }
             }
         }
 
-        // -------- CALCULATE 3D CENTER --------
-
+        // Choose the closest complete hive using its 3D center.
+        int closestHive = -1;
+        double closestDistance = Double.POSITIVE_INFINITY;
+        double centerX = 0, centerY = 0, centerZ = 0;
         Double targetError = null;
 
-        double centerX = 0;
-        double centerY = 0;
-        double centerZ = 0;
+        for (int h = 0; h < hiveTags.length; h++) {
+            if (visibleTags[h] != 4) continue;
+            double x = sumX[h] / 4.0;
+            double y = sumY[h] / 4.0;
+            double z = sumZ[h] / 4.0;
+            double distance = Math.sqrt(x * x + y * y + z * z);
+            if (distance < closestDistance) {
+                closestDistance = distance;
+                closestHive = h;
+                centerX = x;
+                centerY = y;
+                centerZ = z;
+            }
+        }
 
-        // Require all four tags
-        if (visibleTags == 4) {
+        if (closestHive != -1) {
+            targetError = -Math.toDegrees(Math.atan2(centerX, centerZ));
+        }
 
-            centerX = sumX / 4.0;
-            centerY = sumY / 4.0;
-            centerZ = sumZ / 4.0;
-
-            // Horizontal aiming error in degrees
-            targetError = -Math.toDegrees(
-                    Math.atan2(centerX, centerZ));
+        // Reset PD history when switching targets or losing a target.
+        if (closestHive != previousTarget) {
+            turret.resetController();
+            previousTarget = closestHive;
         }
 
         // -------- CONTINUOUS PD CONTROL --------
@@ -530,13 +497,14 @@ public class MainTeleOp extends OpMode {
                 "Tracking",
                 turret.isArmed() ? "ENABLED" : "DISABLED");
 
-        telemetry.addData(
-                "Hive Side",
-                hiveNames[selectedHive]);
-
-        telemetry.addData(
-                "Visible Tags",
-                visibleTags);
+        telemetry.addData("Hive Side",
+                closestHive == -1 ? "None" : hiveNames[closestHive]);
+        for (int h = 0; h < hiveTags.length; h++) {
+            telemetry.addData(hiveNames[h] + " Tags", "%d/4", visibleTags[h]);
+        }
+        if (closestHive != -1) {
+            telemetry.addData("Target Distance (m)", "%.3f", closestDistance);
+        }
 
         telemetry.addData(
                 "Fresh Frame",
