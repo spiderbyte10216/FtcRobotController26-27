@@ -454,17 +454,17 @@ public class BlueTeleOp extends OpMode {
             }
         }
 
-        // Choose the closest complete hive using its 3D center.
+        // Choose the closest hive with at least 3 valid tags using its estimated 3D center.
         int closestHive = -1;
         double closestDistance = Double.POSITIVE_INFINITY;
         double centerX = 0, centerY = 0, centerZ = 0;
         Double targetError = null;
 
         for (int h = 0; h < hiveTags.length; h++) {
-            if (visibleTags[h] != 4) continue;
-            double x = sumX[h] / 4.0;
-            double y = sumY[h] / 4.0;
-            double z = sumZ[h] / 4.0;
+            if (visibleTags[h] < 3) continue;
+            double x = sumX[h] / visibleTags[h];
+            double y = sumY[h] / visibleTags[h];
+            double z = sumZ[h] / visibleTags[h];
             double distance = Math.sqrt(x * x + y * y + z * z);
             if (distance < closestDistance) {
                 closestDistance = distance;
