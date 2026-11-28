@@ -3,6 +3,8 @@ package org.firstinspires.ftc.teamcode.Teleop;
 import static java.lang.Math.abs;
 import static java.lang.Math.max;
 
+import com.qualcomm.robotcore.hardware.ColorSensor;
+
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
@@ -42,6 +44,23 @@ public class BlueTeleOp extends OpMode {
 
     private Servo servo;
     private Servo servo1;
+
+    private ColorSensor colorSensor;
+
+    public static double YELLOW_RATIO = 1.5;
+    public static double BLUE_RATIO = 1.5;
+    public static int MIN_BRIGHTNESS = 100;
+    public static double POLLEN_SERVO = 0.45;
+    public static double POLLEN_SERVO1 = 0.15     ;
+    public static double NECTAR_SERVO = 0.9;
+    public static double NECTAR_SERVO1 = 0.55;
+    public static double BLOCKING_POSITION = 0.0;
+    public static double SHOOT_TIMEOUT = 0.5;
+
+    private boolean shooting = false;
+    private boolean previousDpadUp = false;
+    private String gamePiece = "None";
+    private double lastDetectionTime = 0;
 
     // Target speed in encoder ticks per second
     public static double TARGET_VELOCITY = 1250.0;
@@ -162,6 +181,10 @@ public class BlueTeleOp extends OpMode {
         servo1 = hardwareMap.get(
                 Servo.class, "servo1");
 
+        colorSensor = hardwareMap.get(ColorSensor.class, "color");
+        colorSensor.enableLed(true);
+        servo1.setPosition(BLOCKING_POSITION);
+
         flywheel.setDirection(
                 DcMotorSimple.Direction.FORWARD);
 
@@ -201,6 +224,8 @@ public class BlueTeleOp extends OpMode {
     public void loop() {
 
         updateDrivetrain();
+
+        updateColorSensor();
 
         updateFlywheelAndIntake();
 
@@ -265,54 +290,91 @@ public class BlueTeleOp extends OpMode {
         }
     }
 
+    private boolean intakeOn = false;
+    private boolean previousX = false;
+
+    private boolean flywheelOn = false;
+    private boolean previousRightBumper = false;
+    private void updateColorSensor() {
+        int red = colorSensor.red();
+        int green = colorSensor.green();
+        int blue = colorSensor.blue();
+        int brightness = red + green + blue;
+
+        gamePiece = "None";
+        if (brightness > MIN_BRIGHTNESS) {
+            if (red > blue * YELLOW_RATIO && green > blue * YELLOW_RATIO) {
+                gamePiece = "Pollen";
+                servo.setPosition(POLLEN_SERVO);
+            } else if (blue > red * BLUE_RATIO && blue > green * BLUE_RATIO) {
+                gamePiece = "Nectar";
+                servo.setPosition(NECTAR_SERVO);
+            }
+        }
+
+        telemetry.addData("Red", red);
+        telemetry.addData("Green", green);
+        telemetry.addData("Blue", blue);
+        telemetry.addData("Brightness", brightness);
+        telemetry.addData("Detected Game Piece", gamePiece);
+    }
+
     private void updateFlywheelAndIntake() {
         applyFlywheelPIDF();
-        // Hold A to run flywheel
-        if (gamepad1.a) {
 
+        //flywheel toggle
+        if (gamepad2.right_bumper && !previousRightBumper) {
+            flywheelOn = !flywheelOn;
+        }
+
+        previousRightBumper = gamepad2.right_bumper;
+
+        if (flywheelOn) {
             flywheel.setVelocity(TARGET_VELOCITY);
-
         } else {
-
             flywheel.setVelocity(0);
         }
 
-        // Servo controls
-        if (gamepad1.x) {
-
-            servo.setPosition(0.9); //nectar
+        //intake toggle
+        if (gamepad2.x && !previousX) {
+            intakeOn = !intakeOn;
         }
 
-        if (gamepad1.b) {
+        previousX = gamepad2.x;
 
-            servo.setPosition(0.45); //pollen
-        }
-
-        // Servo 1 controls
-        if (gamepad1.dpad_up) {
-
-            servo1.setPosition(0.0); //blocking
-        }
-
-        if (gamepad1.dpad_right) {
-
-            servo1.setPosition(0.3); //pollen
-        }
-
-        if (gamepad1.dpad_left) {
-
-            servo1.setPosition(0.7); //nectar
-        }
-
-        // Hold Y to run intake
-        if (gamepad1.y) {
-
-            intake.setPower(0.8);
-
+        if (intakeOn) {
+            intake.setPower(0.9);
         } else {
-
             intake.setPower(0);
         }
+
+        if(gamepad2.b) {
+            intake.setPower(-0.9);
+        }
+
+        // Start automatic shooting on a single button press.
+        if (gamepad2.dpad_up && !previousDpadUp) {
+            shooting = true;
+            lastDetectionTime = getRuntime();
+        }
+        previousDpadUp = gamepad2.dpad_up;
+
+        if (shooting) {
+            if (gamePiece.equals("Pollen")) {
+                servo1.setPosition(POLLEN_SERVO1);
+                lastDetectionTime = getRuntime();
+            } else if (gamePiece.equals("Nectar")) {
+                servo1.setPosition(NECTAR_SERVO1);
+                lastDetectionTime = getRuntime();
+            } else if (getRuntime() - lastDetectionTime >= SHOOT_TIMEOUT) {
+                shooting = false;
+                servo1.setPosition(BLOCKING_POSITION);
+            }
+        } else {
+            servo1.setPosition(BLOCKING_POSITION);
+        }
+
+        telemetry.addData("Automatic Shooting", shooting);
 
         telemetry.addData("Flywheel PIDF", "P=%.3f I=%.3f D=%.3f F=%.3f",
                 FLYWHEEL_P, FLYWHEEL_I, FLYWHEEL_D, FLYWHEEL_F);
@@ -322,7 +384,7 @@ public class BlueTeleOp extends OpMode {
 
         telemetry.addData(
                 "Target Velocity",
-                gamepad1.a ? TARGET_VELOCITY : 0);
+                flywheelOn ? TARGET_VELOCITY : 0);
 
         telemetry.addData(
                 "Actual Velocity",
@@ -351,25 +413,13 @@ public class BlueTeleOp extends OpMode {
 
     private void updateTurretControls() {
 
-        boolean b = gamepad2.b;
-        boolean x = gamepad2.x;
+        turret.setArmed(true);
 
+        /*
         boolean left = gamepad2.dpad_left;
         boolean right = gamepad2.dpad_right;
         boolean up = gamepad2.dpad_up;
         boolean down = gamepad2.dpad_down;
-
-        // X: Toggle tracking
-        if (x && !lastX) {
-            turret.setArmed(!turret.isArmed());
-        }
-
-        // B: Change tuning step size
-        if (b && !lastB) {
-
-            stepIndex =
-                    (stepIndex + 1) % stepSizes.length;
-        }
 
         double step = stepSizes[stepIndex];
 
@@ -395,14 +445,13 @@ public class BlueTeleOp extends OpMode {
             turret.setkD(turret.getkD() - step);
         }
 
-        // Store previous button states
-        lastB = b;
-        lastX = x;
 
         lastLeft = left;
         lastRight = right;
         lastUp = up;
         lastDown = down;
+
+         */
     }
 
     // ==========================================
@@ -581,6 +630,7 @@ public class BlueTeleOp extends OpMode {
         flywheel.setVelocity(0);
         flywheel.setPower(0);
         intake.setPower(0);
+        servo1.setPosition(BLOCKING_POSITION);
 
         // Disable turret tracking and stop motion
         turret.setArmed(false);

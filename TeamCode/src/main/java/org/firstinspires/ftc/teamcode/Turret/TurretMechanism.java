@@ -18,7 +18,7 @@ public class TurretMechanism {
     private double kP = 0.03;
     private double kD = 0.0;
 
-    private static final double MAX_POWER = 0.5;
+    private static final double MAX_POWER = 0.9;
     private static final double TOLERANCE = 1.0;
 
     private double lastError = 0;

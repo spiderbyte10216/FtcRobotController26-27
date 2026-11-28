@@ -622,8 +622,8 @@ class HeadingTuner extends TuningOpMode<Double> {
     Function<HardwareMap, Drivetrain> drivetrainFunction;
 
     private static final double POWER = 0.4;
-    private static final double RUNTIME = 1.2;
-    private static final int SAMPLES = 15;
+    private static final double RUNTIME = 3.0;
+    private static final int SAMPLES = 30;
     public static double ALPHA = 18.25;
 
     private double tau;
@@ -683,8 +683,8 @@ class HeadingTuner extends TuningOpMode<Double> {
 
                 if (timer.seconds() >= RUNTIME) {
                     done = true;
-                    systemIdentification();
                     drivetrain.drive(new DrivePowers(0.0, 0.0, 0.0), false);
+                    systemIdentification();
                 } else {
                     drivetrain.drive(new DrivePowers(0.0, 0.0, POWER), false);
                 }
@@ -707,19 +707,41 @@ class HeadingTuner extends TuningOpMode<Double> {
             throw new IllegalArgumentException("Failed calibration.");
         }
 
-        int start = Math.max(0, N - SAMPLES);
-        double samples = N - start;
         double sum = 0;
-        for (int i = start; i < N; i++) sum += velocities.get(i);
-        double A = sum / samples;
-        this.K = A / POWER;
+        int count = 0;
+
+        for (int i = 0; i < N; i++) {
+            if (times.get(i) >= RUNTIME - 1.0) {
+                sum += velocities.get(i);
+                count++;
+            }
+        }
+
+        if (count == 0) {
+            throw new IllegalArgumentException("No steady-state samples.");
+        }
+
+        this.K = (sum / count) / POWER;
 
         List<Double> y = new ArrayList<>();
         List<Double> x = new ArrayList<>();
+
+        for (int i = 0; i < N; i++) {
+            android.util.Log.i(
+                    "HeadingDebug",
+                    "Time=" + times.get(i)
+                            + ", Velocity=" + velocities.get(i)
+                            + ", Normalized=" + velocities.get(i) / POWER
+                            + ", K=" + K
+            );
+        }
+
         for (int i = 0; i < N; i++) {
             double vel = velocities.get(i) / POWER;
-            if (vel > 0.8 * K) continue;
+
+            if (vel >= 0.8 * K) break;
             if (vel < 0.1 * K) continue;
+
             y.add(Math.log(K - vel));
             x.add(times.get(i));
         }
@@ -729,8 +751,13 @@ class HeadingTuner extends TuningOpMode<Double> {
         );
         // With fewer than two samples between 10% and 80% the slope is NaN, which `== 0` let through.
         if (x.size() < 2 || !Double.isFinite(linReg[1]) || linReg[1] >= 0) {
-            throw new IllegalArgumentException("Failed calibration: only " + x.size()
-                    + " samples while the robot sped up.");
+            throw new IllegalArgumentException(
+                    "Failed calibration: samples=" + x.size()
+                            + ", slope=" + linReg[1]
+                            + ", K=" + K
+                            + ", POWER=" + POWER
+                            + ", vMax=" + vMax
+            );
         }
         this.tau = -1.0/linReg[1];
     }

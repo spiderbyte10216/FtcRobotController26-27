@@ -58,6 +58,32 @@ public class Constants {
                 c.strafeEncoderDirection.set(Encoder.FORWARD);
             });
 
+    public static ForesightConfig foresightConfig = new ForesightConfig(
+            c -> {
+                Controller primaryTranslationalForward = Controller.proportional(0.23712559456746743);
+                Controller secondaryTranslationalForward = Controller.proportional(0.08761157108009852);
+                Controller primaryTranslationalLateral = Controller.proportional(0.8943804048126183);
+                Controller secondaryTranslationalLateral = Controller.proportional(0.33044966129370484);
+
+                c.forwardTranslational.set(Controller.piecewise(secondaryTranslationalForward).put(2.5, primaryTranslationalForward));
+                c.strafeTranslational.set(Controller.piecewise(secondaryTranslationalLateral).put(2.5, primaryTranslationalLateral));
+
+                c.coast.set(Controller.proportionalFeedforward(0.0175817773366767));
+                c.brake.set(Controller.proportionalFeedforward(0.014944510736175195));
+
+                c.headingFeedback.set(Controller.proportional(1.4164185105486686));
+                c.headingBrakeCoefficients.set(Vector2D.cartesian(0.0952529317129985, -0.006380780298399489));
+
+                c.linearBrakeCoefficients.set(Matrix.diag(0.08937717488738067, 0.05702569598424197));
+                c.quadraticBrakeCoefficients.set(Matrix.diag(5.37066295669748E-4, 0.0011690149506325307));
+
+                c.maxAchievableForwardVelocity.set(59.11518222800802);
+                c.maxAchievableStrafeVelocity.set(48.04334464197292);
+                c.naturalForwardDeceleration.set(31.553985239578264);
+                c.naturalStrafeDeceleration.set(60.06364717622409);
+            }
+    );
+
     /*
 
     public static ThreeWheelIMUConfig localizerConfig = new ThreeWheelIMUConfig(c -> {
@@ -128,6 +154,8 @@ public class Constants {
             }
     );
 
+*/
+
     public static Follower create(HardwareMap h) {
         return new Follower(
                 new ThreeWheelIMULocalizer(h, localizerConfig),
@@ -136,6 +164,6 @@ public class Constants {
         );
     }
 
-     */
+
 
 }
