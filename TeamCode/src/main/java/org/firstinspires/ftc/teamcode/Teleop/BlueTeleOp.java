@@ -37,6 +37,17 @@ public class BlueTeleOp extends OpMode {
     private DcMotor leftBack;
     private DcMotor rightBack;
 
+    // -------- DRIVETRAIN SENSITIVITY --------
+
+    public static double DRIVE_SENSITIVITY = 0.8;
+    public static double TURN_SENSITIVITY = 0.8;
+    public static double TURBO_SENSITIVITY = 1.0;
+
+    // HI YASHICA THIS IS ZARIA HIHIHIHIHIHIHIHIHI
+
+    private boolean turboOn = false;
+    private boolean previousTurboButton = false;
+
     // -------- FLYWHEEL AND INTAKE HARDWARE --------
 
     private DcMotorEx flywheel;
@@ -45,25 +56,55 @@ public class BlueTeleOp extends OpMode {
     private Servo servo;
     private Servo servo1;
 
+    private Servo blocking;
+
     private ColorSensor colorSensor;
 
     public static double YELLOW_RATIO = 1.5;
     public static double BLUE_RATIO = 1.5;
+    public static double RED_RATIO = 1.3;
     public static int MIN_BRIGHTNESS = 100;
-    public static double POLLEN_SERVO = 0.45;
-    public static double POLLEN_SERVO1 = 0.15     ;
-    public static double NECTAR_SERVO = 0.9;
-    public static double NECTAR_SERVO1 = 0.55;
+    public static double POLLEN_SERVO = 0;
+    public static double POLLEN_SERVO1 = 0.05;
+    public static double NECTAR_SERVO = 0;
+    public static double NECTAR_SERVO1 = 0.5;
     public static double BLOCKING_POSITION = 0.0;
+
+    public static double BLOCKING1 = 0.2;
+    public static double BLOCKING1_OPEN = 0.6;
     public static double SHOOT_TIMEOUT = 0.5;
+
+    public static double SERVO_DELAY = 0.5;
+
+    private double servoChangeTime = 0;
+    private String servoGamePiece = "None";
 
     private boolean shooting = false;
     private boolean previousDpadUp = false;
+
+    //hi yashica this is zaria AND alexa
+
     private String gamePiece = "None";
     private double lastDetectionTime = 0;
 
     // Target speed in encoder ticks per second
-    public static double TARGET_VELOCITY = 1250.0;
+    public static volatile double TARGET_VELOCITY = 1250.0;
+
+    // -------- DISTANCE-BASED FLYWHEEL VELOCITY --------
+    // {distance in cm, pollen ticks/sec, nectar ticks/sec}
+    // Calibrated shooting velocities.
+    public static double[][] DIST_VELOCITY_TABLE = {
+            {150.0,  1225, 1525},
+            {160.0,  1225, 1475},
+            {175.0, 1225, 1500},
+            {186.0, 1250, 1450},
+            {195.0, 1250, 1575},
+    };
+
+    private double hiveDistance = Double.NaN;
+    private boolean hasValidHive = false;
+    private String lastGamePiece = "None";
+    private double targetFlywheel = 1250.0;
 
     // Flywheel velocity PIDF - editable live in FTC Dashboard
     public static double FLYWHEEL_P = 15.0;
@@ -128,6 +169,20 @@ public class BlueTeleOp extends OpMode {
         telemetry.update();
     }
 
+    @Override
+    public void init_loop() {
+        blocking.setPosition(BLOCKING1);
+        servo1.setPosition(BLOCKING_POSITION);
+
+        telemetry.addData("BLOCKING1 Target", BLOCKING1);
+        telemetry.addData("Blocking Servo", blocking.getPosition());
+
+        telemetry.addData("Servo 1 Target", BLOCKING_POSITION);
+        telemetry.addData("Servo 1 Position", servo1.getPosition());
+
+        telemetry.update();
+    }
+
     private void initDrivetrain() {
 
         rightFront = hardwareMap.get(
@@ -181,9 +236,13 @@ public class BlueTeleOp extends OpMode {
         servo1 = hardwareMap.get(
                 Servo.class, "servo1");
 
+        blocking = hardwareMap.get(
+                Servo.class, "blocking");
+
         colorSensor = hardwareMap.get(ColorSensor.class, "color");
         colorSensor.enableLed(true);
         servo1.setPosition(BLOCKING_POSITION);
+        blocking.setPosition(BLOCKING1);
 
         flywheel.setDirection(
                 DcMotorSimple.Direction.FORWARD);
@@ -227,11 +286,11 @@ public class BlueTeleOp extends OpMode {
 
         updateColorSensor();
 
-        updateFlywheelAndIntake();
-
         updateTurretControls();
 
         updateTurretTracking();
+
+        updateFlywheelAndIntake();
 
         telemetry.update();
     }
@@ -242,15 +301,26 @@ public class BlueTeleOp extends OpMode {
 
     private void updateDrivetrain() {
 
+        // Turbo toggle - Gamepad 1 right bumper
+        if (gamepad1.right_bumper && !previousTurboButton) {
+            turboOn = !turboOn;
+        }
+
+        previousTurboButton = gamepad1.right_bumper;
+
+        // Select sensitivity based on driving mode
+        double driveScale = turboOn ? TURBO_SENSITIVITY : DRIVE_SENSITIVITY;
+        double turnScale = turboOn ? TURBO_SENSITIVITY : TURN_SENSITIVITY;
+
         double y = gamepad1.left_stick_y;
         double x = -gamepad1.left_stick_x;
         double r = -gamepad1.right_stick_x;
 
         // Calculate mecanum motor powers
-        double p1 = y + x + r;
-        double p2 = y - x - r;
-        double p3 = y - x + r;
-        double p4 = y + x - r;
+        double p1 = y * driveScale + x * driveScale + r * turnScale;
+        double p2 = y * driveScale - x * driveScale - r * turnScale;
+        double p3 = y * driveScale - x * driveScale + r * turnScale;
+        double p4 = y * driveScale + x * driveScale - r * turnScale;
 
         // Normalize motor powers
         double maxval = max(
@@ -258,23 +328,79 @@ public class BlueTeleOp extends OpMode {
                 max(abs(p2), max(abs(p3), abs(p4)))
         );
 
-        if (maxval > 1.0) {
+        double powerLimit = Math.max(driveScale, turnScale);
 
-            p1 /= maxval;
-            p2 /= maxval;
-            p3 /= maxval;
-            p4 /= maxval;
+        if (maxval > powerLimit) {
+            p1 = p1 / maxval * powerLimit;
+            p2 = p2 / maxval * powerLimit;
+            p3 = p3 / maxval * powerLimit;
+            p4 = p4 / maxval * powerLimit;
         }
 
         leftFront.setPower(p1);
         rightFront.setPower(p2);
         leftBack.setPower(p3);
         rightBack.setPower(p4);
+
+        // Drivetrain telemetry
+        telemetry.addLine("------ DRIVETRAIN ------");
+        telemetry.addData("Drive Mode", turboOn ? "TURBO" : "PRECISION");
+        telemetry.addData("Drive Sensitivity", driveScale);
+        telemetry.addData("Turn Sensitivity", turnScale);
     }
 
     // ==========================================
     // FLYWHEEL AND INTAKE - GAMEPAD 1
     // ==========================================
+
+    private double velocityInterpolate(double dist, String piece) {
+        int column;
+        if ("Pollen".equals(piece)) {
+            column = 1;
+        } else if ("Nectar".equals(piece)) {
+            column = 2;
+        } else {
+            return TARGET_VELOCITY;
+        }
+
+        double[][] table = DIST_VELOCITY_TABLE;
+        if (!Double.isFinite(dist) || table == null || table.length == 0) {
+            return TARGET_VELOCITY;
+        }
+
+        // Reject malformed or unsorted calibration data.
+        for (int i = 0; i < table.length; i++) {
+            if (table[i] == null || table[i].length < 3
+                    || !Double.isFinite(table[i][0])
+                    || !Double.isFinite(table[i][column])
+                    || table[i][column] < 0
+                    || (i > 0 && table[i][0] <= table[i - 1][0])) {
+                return TARGET_VELOCITY;
+            }
+        }
+
+        if (dist <= table[0][0]) {
+            return table[0][column];
+        }
+
+        if (dist >= table[table.length - 1][0]) {
+            return table[table.length - 1][column];
+        }
+
+        for (int i = 0; i < table.length - 1; i++) {
+            double d0 = table[i][0];
+            double d1 = table[i + 1][0];
+
+            if (dist >= d0 && dist <= d1) {
+                double v0 = table[i][column];
+                double v1 = table[i + 1][column];
+                double t = (dist - d0) / (d1 - d0);
+                return v0 + t * (v1 - v0);
+            }
+        }
+
+        return TARGET_VELOCITY;
+    }
 
     private void applyFlywheelPIDF() {
         // Reapply only when dashboard tuning values change.
@@ -302,13 +428,26 @@ public class BlueTeleOp extends OpMode {
         int brightness = red + green + blue;
 
         gamePiece = "None";
+
         if (brightness > MIN_BRIGHTNESS) {
-            if (red > blue * YELLOW_RATIO && green > blue * YELLOW_RATIO) {
-                gamePiece = "Pollen";
-                servo.setPosition(POLLEN_SERVO);
+
+            // Red nectar
+            if (red > blue * RED_RATIO && red > green * RED_RATIO) {
+                gamePiece = "Nectar";
+                lastGamePiece = "Nectar";
+                servo.setPosition(NECTAR_SERVO);
+
+                // Blue nectar
             } else if (blue > red * BLUE_RATIO && blue > green * BLUE_RATIO) {
                 gamePiece = "Nectar";
+                lastGamePiece = "Nectar";
                 servo.setPosition(NECTAR_SERVO);
+
+                // Yellow pollen
+            } else if (red > blue * YELLOW_RATIO && green > blue * YELLOW_RATIO) {
+                gamePiece = "Pollen";
+                lastGamePiece = "Pollen";
+                servo.setPosition(POLLEN_SERVO);
             }
         }
 
@@ -316,6 +455,7 @@ public class BlueTeleOp extends OpMode {
         telemetry.addData("Green", green);
         telemetry.addData("Blue", blue);
         telemetry.addData("Brightness", brightness);
+        telemetry.addData("Red/Green Ratio", (double) red / Math.max(green, 1));
         telemetry.addData("Detected Game Piece", gamePiece);
     }
 
@@ -329,8 +469,13 @@ public class BlueTeleOp extends OpMode {
 
         previousRightBumper = gamepad2.right_bumper;
 
+        // Continuously update velocity; use fallback when no hive/piece is known.
+        targetFlywheel = hasValidHive
+                ? velocityInterpolate(hiveDistance, lastGamePiece)
+                : TARGET_VELOCITY;
+
         if (flywheelOn) {
-            flywheel.setVelocity(TARGET_VELOCITY);
+            flywheel.setVelocity(targetFlywheel);
         } else {
             flywheel.setVelocity(0);
         }
@@ -360,18 +505,42 @@ public class BlueTeleOp extends OpMode {
         previousDpadUp = gamepad2.dpad_up;
 
         if (shooting) {
-            if (gamePiece.equals("Pollen")) {
-                servo1.setPosition(POLLEN_SERVO1);
+            if (gamePiece.equals("Pollen") || gamePiece.equals("Nectar")) {
+
+                // Start timer whenever the required servo position changes
+                if (!gamePiece.equals(servoGamePiece)) {
+                    servoGamePiece = gamePiece;
+                    servoChangeTime = getRuntime();
+
+                    blocking.setPosition(BLOCKING1);
+
+                    if (gamePiece.equals("Pollen")) {
+                        servo1.setPosition(POLLEN_SERVO1);
+                    } else {
+                        servo1.setPosition(NECTAR_SERVO1);
+                    }
+                }
+
+                // Keep blocker closed until servo has had time to move
+                if (getRuntime() - servoChangeTime >= SERVO_DELAY) {
+                    blocking.setPosition(BLOCKING1_OPEN);
+                } else {
+                    blocking.setPosition(BLOCKING1);
+                }
+
                 lastDetectionTime = getRuntime();
-            } else if (gamePiece.equals("Nectar")) {
-                servo1.setPosition(NECTAR_SERVO1);
-                lastDetectionTime = getRuntime();
+
             } else if (getRuntime() - lastDetectionTime >= SHOOT_TIMEOUT) {
                 shooting = false;
+                servoGamePiece = "None";
                 servo1.setPosition(BLOCKING_POSITION);
+                blocking.setPosition(BLOCKING1);
             }
+
         } else {
+            servoGamePiece = "None";
             servo1.setPosition(BLOCKING_POSITION);
+            blocking.setPosition(BLOCKING1);
         }
 
         telemetry.addData("Automatic Shooting", shooting);
@@ -382,9 +551,20 @@ public class BlueTeleOp extends OpMode {
         // Flywheel and intake telemetry
         telemetry.addLine("------ FLYWHEEL & INTAKE ------");
 
+        telemetry.addData("Velocity Mode", "AUTOMATIC");
+        telemetry.addData("Valid Hive", hasValidHive);
+        telemetry.addData("Hive Distance (cm)", "%.2f", hiveDistance);
+        telemetry.addData("Last Game Piece", lastGamePiece);
+        telemetry.addData("Fallback Velocity", TARGET_VELOCITY);
+        telemetry.addData("Pollen Target Velocity",
+                velocityInterpolate(hiveDistance, "Pollen"));
+        telemetry.addData("Nectar Target Velocity",
+                velocityInterpolate(hiveDistance, "Nectar"));
         telemetry.addData(
                 "Target Velocity",
-                flywheelOn ? TARGET_VELOCITY : 0);
+                flywheelOn ? targetFlywheel : 0);
+        telemetry.addData("Velocity Error",
+                flywheelOn ? targetFlywheel - flywheel.getVelocity() : 0);
 
         telemetry.addData(
                 "Actual Velocity",
@@ -394,9 +574,14 @@ public class BlueTeleOp extends OpMode {
                 "Flywheel Encoder Ticks",
                 flywheel.getCurrentPosition());
 
+
         telemetry.addData(
                 "Intake Power",
                 intake.getPower());
+
+        telemetry.addData("Blocking Target", BLOCKING1);
+        telemetry.addData("Blocking Open Target", BLOCKING1_OPEN);
+        telemetry.addData("Blocking Commanded Position", blocking.getPosition());
 
         telemetry.addData(
                 "Servo Position",
@@ -526,6 +711,13 @@ public class BlueTeleOp extends OpMode {
 
         if (closestHive != -1) {
             targetError = -Math.toDegrees(Math.atan2(centerX, centerZ));
+
+            // Camera-space horizontal range, assuming a level camera.
+            hiveDistance = Math.hypot(centerX, centerZ) * 100.0;
+            hasValidHive = true;
+        } else {
+            hiveDistance = Double.NaN;
+            hasValidHive = false;
         }
 
         // Reset PD history when switching targets or losing a target.
@@ -631,6 +823,7 @@ public class BlueTeleOp extends OpMode {
         flywheel.setPower(0);
         intake.setPower(0);
         servo1.setPosition(BLOCKING_POSITION);
+        blocking.setPosition(BLOCKING1);
 
         // Disable turret tracking and stop motion
         turret.setArmed(false);
