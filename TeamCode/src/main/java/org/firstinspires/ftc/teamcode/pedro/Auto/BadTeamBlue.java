@@ -32,8 +32,8 @@ import static com.pedropathing.ivy.pedro.PedroCommands.follow;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 @Config
-@Autonomous(name = "BadTeam", group = "Autonomous")
-public class BadTeam extends LinearOpMode {
+@Autonomous(name = "BadTeamBlue", group = "Autonomous")
+public class BadTeamBlue extends LinearOpMode {
     private DcMotorEx flywheel;
     private DcMotorEx intake;
 
@@ -43,12 +43,11 @@ public class BadTeam extends LinearOpMode {
     private Servo blocking;
 
 
-    public static double POLLEN_SERVO = 0.45;
-    public static double POLLEN_SERVO1 = 0.1;
-    public static double BLOCKING_POSITION = 0.0;
+    public static double POLLEN_SERVO = 0.5333333333;
+    public static double POLLEN_SERVO1 = 0.035;
 
     public static double BLOCKING1 = 0.2;
-    public static double BLOCKING1_OPEN = 0.4;
+    public static double BLOCKING1_OPEN = 0.6;
 
     
 
@@ -56,28 +55,19 @@ public class BadTeam extends LinearOpMode {
 
 
     // Target speed in encoder ticks per second
-    public static volatile double TARGET_VELOCITY = 1250.0;
+    public static volatile double TARGET_VELOCITY = 1168.3333333333;
 
-    // -------- DISTANCE-BASED FLYWHEEL VELOCITY --------
-    // {distance in cm, pollen ticks/sec, nectar ticks/sec}
-    // Calibrated shooting velocities.
-    public static double[][] DIST_VELOCITY_TABLE = {
-            {150.0,  1225, 1525},
-            {160.0,  1225, 1475},
-            {175.0, 1225, 1500},
-            {186.0, 1250, 1450},
-            {195.0, 1250, 1575},
-    };
+    // Fixed pollen shooting settings; no distance lookup.
 
     private double hiveDistance = Double.NaN;
     private boolean hasValidHive = false;
-    private double targetFlywheel = 1250.0;
+    private double targetFlywheel = TARGET_VELOCITY;
 
     // Flywheel velocity PIDF - editable live in FTC Dashboard
-    public static double FLYWHEEL_P = 15.0;
-    public static double FLYWHEEL_I = 0.0;
+    public static double FLYWHEEL_P = 20.0;
+    public static double FLYWHEEL_I = 0.5;
     public static double FLYWHEEL_D = 2.5;
-    public static double FLYWHEEL_F = 13.5;
+    public static double FLYWHEEL_F = 14.0;
 
     private double appliedP = Double.NaN;
     private double appliedI = Double.NaN;
@@ -105,23 +95,16 @@ public class BadTeam extends LinearOpMode {
 
     private Follower follower;
     private final PoseFactory poseFactory = PoseFactory.degrees();
-    private final Pose start = poseFactory.of(56.0305, 7.9695, 90);
-    private final Pose park = poseFactory.of(9.79, 19.69, 270);
-    private final Pose point2 = poseFactory.of(9.79, 12.62, 270);
-    private final Pose point3 = poseFactory.of(59.2924, 112.8524, 270);
-    private final Pose point3Control1 = poseFactory.of(70.457, 0, 0);
-    private final Pose point4 = poseFactory.of(14.458, 96.7201, 270);
+    private final Pose start = poseFactory.of(58.7919, 7.9658, 90);
+    private final Pose point1 = poseFactory.of(12.8834, 93.21, 90);
+    private final Pose point1Control1 = poseFactory.of(33.2876, 20.5858, 0);
 
-    public static double AIM_TOLERANCE = 2.0;
-    public static double VELOCITY_TOLERANCE = 20;
-    public static double READY_TIME = 0.05;
-    public static double AIM_TIMEOUT = 4.0;
-    public static double MAX_SHOOT_TIME = 5.0;
-    public static double INTAKE_POWER = 0.9;
-    public static double COLLECT_SETTLE = 2.0;
+    public static double SPIN_UP_TIME = 3.0;
+    public static double MAX_SHOOT_TIME = 20.0;
+    public static double INTAKE_POWER = 0.8;
     public static double PATH_TIMEOUT = 10.0;
     public static double AUTO_LIMIT = 29.0;
-    // -1 chooses closest visible blue hive for first shot.
+    // -1 chooses closest visible blue hive.
     public static int FIRST_HIVE = -1;
     private int requiredHive = -1;
     private int firstHive = -1;
@@ -142,20 +125,19 @@ public class BadTeam extends LinearOpMode {
             waitForStart();
             if (!opModeIsActive()) return;
             resetRuntime();
+
             requiredHive = FIRST_HIVE;
+
+            // Shoot preload from the starting position.
             shootBatch(true);
             if (!active()) return;
-            intake.setPower(INTAKE_POWER);
-            if (!drive(park())) return;
-            if (!drive(path2())) return;
-            double until = getRuntime() + COLLECT_SETTLE;
-            while (active() && getRuntime() < until) tick(false);
+
+            // Keep intake off while driving to park.
             intake.setPower(0);
-            if (!drive(path3())) return;
-            requiredHive = firstHive < 0 ? -1 : 1 - firstHive;
-            shootBatch(false);
-            if (active()) drive(path4());
-            while (active()) { telemetry.addLine("Auto complete"); telemetry.update(); idle(); }
+            if (!drive(path1())) return;
+
+            telemetry.addLine("Auto complete");
+            telemetry.update();
         } finally {
             Scheduler.reset();
             flywheel.setVelocity(0);
@@ -173,7 +155,7 @@ public class BadTeam extends LinearOpMode {
     private boolean active() { return opModeIsActive() && getRuntime() < AUTO_LIMIT; }
 
     private void closeGate() {
-        servo1.setPosition(BLOCKING_POSITION);
+        servo1.setPosition(POLLEN_SERVO1);
         blocking.setPosition(BLOCKING1);
     }
 
@@ -183,7 +165,7 @@ public class BadTeam extends LinearOpMode {
         if (aiming) {
             updateTurretTracking();
             applyFlywheelPIDF();
-            targetFlywheel = velocityInterpolate(hiveDistance);
+            targetFlywheel = TARGET_VELOCITY;
             flywheel.setVelocity(targetFlywheel);
         }
         telemetry.addData("Pose", "%.2f, %.2f", follower.pose().x(), follower.pose().y());
@@ -203,68 +185,38 @@ public class BadTeam extends LinearOpMode {
         return active();
     }
 
-    private boolean ready() {
-        return hasValidHive && aimError != null && Math.abs(aimError) <= AIM_TOLERANCE
-                && turret.isWithinLimits()
-                && Math.abs(flywheel.getVelocity() - targetFlywheel) <= VELOCITY_TOLERANCE;
-    }
-
     private void shootBatch(boolean first) {
         closeGate();
-
+        servo.setPosition(POLLEN_SERVO);
         turret.resetController();
         turret.setArmed(true);
         previousTarget = -1;
-
         double begin = getRuntime();
-        double stableSince = -1;
-        boolean aligned = false;
+        intake.setPower(INTAKE_POWER);
 
         try {
-            // Wait for turret alignment and flywheel velocity.
-            while (active() && getRuntime() - begin < AIM_TIMEOUT) {
+            // Spin up and track the hive for a fixed duration.
+            while (active() && getRuntime() - begin < SPIN_UP_TIME) {
                 tick(true);
-
-                if (ready()) {
-                    if (stableSince < 0) {
-                        stableSince = getRuntime();
-                    }
-
-                    if (getRuntime() - stableSince >= READY_TIME) {
-                        aligned = true;
-                        break;
-                    }
-                } else {
-                    stableSince = -1;
-                }
             }
+            if (!active()) return;
 
             if (first && previousTarget >= 0) {
                 firstHive = previousTarget;
             }
+            if (previousTarget >= 0) {
+                requiredHive = previousTarget;
+            }
 
-            if (!aligned || !active()) return;
-
-            requiredHive = previousTarget;
-
-            servo.setPosition(POLLEN_SERVO);
-
-            // Turn on intake.
-            intake.setPower(INTAKE_POWER);
-
-            // Open both blockers ONCE.
+            // Feed and shoot without waiting for velocity or alignment.
             servo1.setPosition(POLLEN_SERVO1);
             blocking.setPosition(BLOCKING1_OPEN);
-
             double shotStart = getRuntime();
 
-            // Keep shooting until the timer runs out.
             while (active() && getRuntime() - shotStart < MAX_SHOOT_TIME) {
                 tick(true);
             }
-
         } finally {
-            // Stop shooting and close both blockers.
             intake.setPower(0);
             closeGate();
             flywheel.setVelocity(0);
@@ -273,10 +225,9 @@ public class BadTeam extends LinearOpMode {
         }
     }
 
-    public Path park() { return Paths.line(start, park).linear(start, park); }
-    public Path path2() { return Paths.line(park, point2).linear(park, point2); }
-    public Path path3() { return Paths.curve(point2, point3Control1, point3).linear(point2, point3); }
-    public Path path4() { return Paths.line(point3, point4).linear(point3, point4); }
+    public Path path1() {
+        return Paths.curve(start, point1Control1, point1).linear(start, point1);
+    }
 
     private void initFlywheelAndIntake() {
 
@@ -296,7 +247,7 @@ public class BadTeam extends LinearOpMode {
                 Servo.class, "blocking");
 
         servo.setPosition(POLLEN_SERVO);
-        servo1.setPosition(BLOCKING_POSITION);
+        servo1.setPosition(POLLEN_SERVO1);
         blocking.setPosition(BLOCKING1);
 
         flywheel.setDirection(
@@ -323,47 +274,6 @@ public class BadTeam extends LinearOpMode {
         turret.setArmed(false);
     }
 
-    private double velocityInterpolate(double dist) {
-        final int column = 1; // Pollen calibration only.
-
-        double[][] table = DIST_VELOCITY_TABLE;
-        if (!Double.isFinite(dist) || table == null || table.length == 0) {
-            return TARGET_VELOCITY;
-        }
-
-        // Reject malformed or unsorted calibration data.
-        for (int i = 0; i < table.length; i++) {
-            if (table[i] == null || table[i].length < 3
-                    || !Double.isFinite(table[i][0])
-                    || !Double.isFinite(table[i][column])
-                    || table[i][column] < 0
-                    || (i > 0 && table[i][0] <= table[i - 1][0])) {
-                return TARGET_VELOCITY;
-            }
-        }
-
-        if (dist <= table[0][0]) {
-            return table[0][column];
-        }
-
-        if (dist >= table[table.length - 1][0]) {
-            return table[table.length - 1][column];
-        }
-
-        for (int i = 0; i < table.length - 1; i++) {
-            double d0 = table[i][0];
-            double d1 = table[i + 1][0];
-
-            if (dist >= d0 && dist <= d1) {
-                double v0 = table[i][column];
-                double v1 = table[i + 1][column];
-                double t = (dist - d0) / (d1 - d0);
-                return v0 + t * (v1 - v0);
-            }
-        }
-
-        return TARGET_VELOCITY;
-    }
 
     private void applyFlywheelPIDF() {
         // Reapply only when dashboard tuning values change.

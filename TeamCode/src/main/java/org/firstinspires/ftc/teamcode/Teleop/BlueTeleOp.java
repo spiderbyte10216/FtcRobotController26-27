@@ -60,12 +60,12 @@ public class BlueTeleOp extends OpMode {
 
     private ColorSensor colorSensor;
 
-    public static double YELLOW_RATIO = 1.5;
-    public static double BLUE_RATIO = 1.5;
-    public static double RED_RATIO = 1.3;
+    public static double YELLOW_RATIO = 1.4;
+    public static double BLUE_RATIO = 1.3;
+    public static double RED_RATIO = 1.0;
     public static int MIN_BRIGHTNESS = 100;
     public static double POLLEN_SERVO = 0;
-    public static double POLLEN_SERVO1 = 0.03;
+    public static double POLLEN_SERVO1 = 0.035; //originally 0.03
     public static double NECTAR_SERVO = 0;
     public static double NECTAR_SERVO1 = 0.5;
     public static double BLOCKING_POSITION = 0.0;
@@ -81,6 +81,9 @@ public class BlueTeleOp extends OpMode {
 
     private boolean shooting = false;
     private boolean previousDpadUp = false;
+
+    private boolean manualBlockerOpen = false;
+    private boolean previousDpadDown = false;
 
     //hi yashica this is zaria AND alexa
 
@@ -98,19 +101,20 @@ public class BlueTeleOp extends OpMode {
     private double lastManualServo = Double.NaN;
 
     // -------- DISTANCE-BASED FLYWHEEL VELOCITY --------
-    // {distance in cm, pollen ticks/sec, nectar ticks/sec}
+    // {distance cm, pollen ticks/sec, nectar ticks/sec, pollen hood, nectar hood}
     // Calibrated shooting velocities.
     public static double[][] DIST_VELOCITY_TABLE = {
-            {150.0,  1225, 1525},
-            {160.0,  1225, 1475},
-            {175.0, 1225, 1500},
-            {186.0, 1250, 1450},
-            {195.0, 1250, 1575},
+            {150.0, 1220, Double.NaN, 0.50, Double.NaN},
+            {160.0, 1210, 1290, 0.55, 1.00},
+            {170.0, 1225, 1340, 0.55, 1.00}
     };
+    public static double HOOD_CHANGE_THRESHOLD = 0.005;
+    private double targetHood = Double.NaN;
+    private double lastAppliedHood = Double.NaN;
 
     private double hiveDistance = Double.NaN;
     private boolean hasValidHive = false;
-    private String lastGamePiece = "None";
+    private String lastGamePiece = "Pollen";
     private double targetFlywheel = 1250.0;
 
     // Flywheel velocity PIDF - editable live in FTC Dashboard
@@ -181,13 +185,13 @@ public class BlueTeleOp extends OpMode {
     @Override
     public void init_loop() {
         blocking.setPosition(BLOCKING1);
-        servo1.setPosition(BLOCKING_POSITION);
+        servo1.setPosition(POLLEN_SERVO1);
 
 
         telemetry.addData("BLOCKING1 Target", BLOCKING1);
         telemetry.addData("Blocking Servo", blocking.getPosition());
 
-        telemetry.addData("Servo 1 Target", BLOCKING_POSITION);
+        telemetry.addData("Servo 1 Target", POLLEN_SERVO1);
         telemetry.addData("Servo 1 Position", servo1.getPosition());
 
         telemetry.update();
@@ -251,7 +255,7 @@ public class BlueTeleOp extends OpMode {
 
         colorSensor = hardwareMap.get(ColorSensor.class, "color");
         colorSensor.enableLed(true);
-        servo1.setPosition(BLOCKING_POSITION);
+        servo1.setPosition(POLLEN_SERVO1);
         blocking.setPosition(BLOCKING1);
 
         flywheel.setDirection(
@@ -363,53 +367,41 @@ public class BlueTeleOp extends OpMode {
     // FLYWHEEL AND INTAKE - GAMEPAD 1
     // ==========================================
 
-    private double velocityInterpolate(double dist, String piece) {
-        int column;
-        if ("Pollen".equals(piece)) {
-            column = 1;
-        } else if ("Nectar".equals(piece)) {
-            column = 2;
-        } else {
-            return TARGET_VELOCITY;
-        }
-
-        double[][] table = DIST_VELOCITY_TABLE;
-        if (!Double.isFinite(dist) || table == null || table.length == 0) {
-            return TARGET_VELOCITY;
-        }
-
-        // Reject malformed or unsorted calibration data.
-        for (int i = 0; i < table.length; i++) {
-            if (table[i] == null || table[i].length < 3
-                    || !Double.isFinite(table[i][0])
-                    || !Double.isFinite(table[i][column])
-                    || table[i][column] < 0
-                    || (i > 0 && table[i][0] <= table[i - 1][0])) {
-                return TARGET_VELOCITY;
+    private double lookupInterpolate(double dist, int column) {
+        double sum = 0;
+        int count = 0;
+        double[] lower = null, upper = null;
+        for (double[] row : DIST_VELOCITY_TABLE) {
+            if (!Double.isFinite(row[column])) continue;
+            sum += row[column];
+            count++;
+            if (Double.isFinite(dist)) {
+                if (row[0] <= dist) lower = row;
+                if (row[0] >= dist && upper == null) upper = row;
             }
         }
+        if (count == 0) return column <= 2 ? TARGET_VELOCITY : MANUAL_SERVO;
+        if (!Double.isFinite(dist)) return sum / count;
+        if (lower == null) return upper[column];
+        if (upper == null) return lower[column];
+        if (lower[0] == upper[0]) return lower[column];
+        double t = (dist - lower[0]) / (upper[0] - lower[0]);
+        return lower[column] + t * (upper[column] - lower[column]);
+    }
 
-        if (dist <= table[0][0]) {
-            return table[0][column];
+    private void updateAutomaticShootingTargets() {
+        boolean isNectar = "Nectar".equals(lastGamePiece);
+        double distance = hasValidHive ? hiveDistance : Double.NaN;
+        targetFlywheel = lookupInterpolate(distance, isNectar ? 2 : 1) - 50;
+        targetHood = lookupInterpolate(distance, isNectar ? 4 : 3);
+        targetHood = Math.max(0, Math.min(1, targetHood));
+        if (!Double.isFinite(lastAppliedHood)
+                || Math.abs(targetHood - lastAppliedHood) >= HOOD_CHANGE_THRESHOLD) {
+            //blocking.setPosition(BLOCKING1);
+            servo.setPosition(targetHood);
+            servoChangeTime = getRuntime();
+            lastAppliedHood = targetHood;
         }
-
-        if (dist >= table[table.length - 1][0]) {
-            return table[table.length - 1][column];
-        }
-
-        for (int i = 0; i < table.length - 1; i++) {
-            double d0 = table[i][0];
-            double d1 = table[i + 1][0];
-
-            if (dist >= d0 && dist <= d1) {
-                double v0 = table[i][column];
-                double v1 = table[i + 1][column];
-                double t = (dist - d0) / (d1 - d0);
-                return v0 + t * (v1 - v0);
-            }
-        }
-
-        return TARGET_VELOCITY;
     }
 
     private void applyFlywheelPIDF() {
@@ -461,6 +453,10 @@ public class BlueTeleOp extends OpMode {
                 lastGamePiece = "Pollen";
                 servo1.setPosition(POLLEN_SERVO1);
                 // servo.setPosition(POLLEN_SERVO); // Disabled for manual tuning.
+            } else if (gamepad2.y) {
+                gamePiece = "Pollen";
+                lastGamePiece = "Pollen";
+                servo1.setPosition(POLLEN_SERVO1);
             }
         }
 
@@ -502,9 +498,8 @@ public class BlueTeleOp extends OpMode {
 
         previousRightBumper = gamepad2.right_bumper;
 
-        // Lookup table retained but disabled for manual tuning.
-        updateManualTuning();
-        targetFlywheel = TARGET_VELOCITY;
+        // Automatically adjust velocity and hood position.
+        updateAutomaticShootingTargets();
 
         if (flywheelOn) {
             flywheel.setVelocity(targetFlywheel);
@@ -531,12 +526,14 @@ public class BlueTeleOp extends OpMode {
 
         // Start automatic shooting on a single button press.
         if (gamepad2.dpad_up && !previousDpadUp) {
+            manualBlockerOpen = false;
             shooting = true;
             lastDetectionTime = getRuntime();
         }
+
         previousDpadUp = gamepad2.dpad_up;
 
-        // Keep the manually selected hood position throughout shooting.
+        // Continue shooting while game pieces are detected.
         if (shooting) {
             if (gamePiece.equals("Pollen") || gamePiece.equals("Nectar")) {
                 lastDetectionTime = getRuntime();
@@ -545,17 +542,35 @@ public class BlueTeleOp extends OpMode {
             }
         }
 
+        // Manual blocker toggle - Gamepad 2 D-pad down
+        if (gamepad2.dpad_down && !previousDpadDown) {
+            manualBlockerOpen = !manualBlockerOpen;
+            shooting = false;
+        }
+
+        previousDpadDown = gamepad2.dpad_down;
+
         boolean velocityReady = flywheelOn && targetFlywheel > 0
                 && Math.abs(flywheel.getVelocity() - targetFlywheel) <= VELOCITY_TOLERANCE;
         boolean hoodReady = getRuntime() - servoChangeTime >= SERVO_DELAY;
-        if (shooting && velocityReady && hoodReady && intakeOn && !gamepad2.b) {
+        if (manualBlockerOpen) {
+            // Manual override
             blocking.setPosition(BLOCKING1_OPEN);
+
+        } else if (shooting && velocityReady && hoodReady
+                && intakeOn && !gamepad2.b) {
+
+            // Automatic shooting
+            blocking.setPosition(BLOCKING1_OPEN);
+
         } else {
             blocking.setPosition(BLOCKING1);
         }
         telemetry.addData("Velocity Ready", velocityReady);
         telemetry.addData("Hood Ready", hoodReady);
 
+        telemetry.addData("Manual Blocker",
+                manualBlockerOpen ? "OPEN" : "OFF");
         telemetry.addData("Automatic Shooting", shooting);
 
         telemetry.addData("Flywheel PIDF", "P=%.3f I=%.3f D=%.3f F=%.3f",
@@ -564,12 +579,12 @@ public class BlueTeleOp extends OpMode {
         // Flywheel and intake telemetry
         telemetry.addLine("------ FLYWHEEL & INTAKE ------");
 
-        telemetry.addData("Velocity Mode", "MANUAL");
+        telemetry.addData("Velocity Mode", hasValidHive ? "LOOKUP TABLE" : "AVERAGE");
+        telemetry.addData("Target Hood", "%.3f", targetHood);
+        telemetry.addData("Applied Hood", "%.3f", lastAppliedHood);
         telemetry.addData("Valid Hive", hasValidHive);
         telemetry.addData("Hive Distance (cm)", "%.2f", hiveDistance);
         telemetry.addData("Last Game Piece", lastGamePiece);
-        telemetry.addData("Manual Target Velocity", "%.0f", TARGET_VELOCITY);
-        telemetry.addData("Manual Servo Position", "%.3f", MANUAL_SERVO);
         telemetry.addData(
                 "Target Velocity",
                 flywheelOn ? targetFlywheel : 0);
@@ -705,7 +720,7 @@ public class BlueTeleOp extends OpMode {
         Double targetError = null;
 
         for (int h = 0; h < hiveTags.length; h++) {
-            if (visibleTags[h] < 1) continue;
+            if (visibleTags[h] < 3) continue;
             double x = sumX[h] / visibleTags[h];
             double y = sumY[h] / visibleTags[h];
             double z = sumZ[h] / visibleTags[h];
